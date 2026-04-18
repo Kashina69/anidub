@@ -1,19 +1,24 @@
 """
 Step 5: Mix audio - Combine Japanese background audio with English dub.
 
-This module creates the final dubbed audio by:
-1. Extracting Japanese audio from the video (using FFmpeg)
-2. Reducing Japanese audio volume by 50% (preserves SFX/music)
-3. Mixing English dub audio over the reduced Japanese audio
+This module creates the final dubbed video by:
+1. Extract Japanese audio from the video (using FFmpeg)
+2. Reduce Japanese audio volume by 50% (preserves SFX/music)
+3. Generate English dub from subtitles (TTS using Edge TTS)
+4. Mix Japanese (50%) + English together using pydub.overlay()
+5. Embed mixed audio as NEW audio track in video (makes it default)
 
-Uses pydub's overlay() function for mixing - this combines both tracks
-so you hear English dialogue with Japanese background audio underneath.
+The final output is a NEW video file (not just audio) with:
+- Original video track (copied, not re-encoded)
+- Original Japanese audio track (kept for reference)
+- English Dub track (Japanese 50% + English) - DEFAULT, plays automatically
 
 Functions:
-- extract_japanese_audio(): Extract audio from video using FFmpeg
-- reduce_vocal_volume(): Reduce audio volume by percentage
+- extract_audio_from_video(): Extract audio from video using FFmpeg
+- reduce_vocals_50(): Reduce audio volume by 50%
 - mix_audio(): Mix English dub with Japanese background
-- process_video_dubbing(): Complete dubbing process for one video
+- embed_audio_in_video(): Add audio as new track in video
+- process_video_dubbing(): Complete dubbing process - returns final VIDEO path
 - batch_mix_audio(): Process multiple videos
 
 Note: The 50% reduction is a simple volume reduction. For true vocal 
@@ -313,13 +318,14 @@ def mix_audio(japanese_audio_path: str, english_dub_path: str, output_path: str,
     1. Load both audio files using pydub
     2. Match durations - pad shorter one with silence
     3. Apply volume adjustments (convert % to dB)
-    4. Use overlay() to mix tracks (not replace)
+    4. Use overlay() to mix tracks (blends both together, English on top)
     5. Export final mixed audio as MP3
     
     Why pydub.overlay() instead of simple addition:
     - overlay() blends both tracks together
     - English dialogue remains clear on top
     - Japanese background is audible underneath
+    - Result: You hear English dialogue with Japanese music/SFX underneath
     
     Args:
         japanese_audio_path: Path to Japanese audio file.
@@ -355,31 +361,30 @@ def mix_audio(japanese_audio_path: str, english_dub_path: str, output_path: str,
         logger.error(f"Failed to load English dub: {e}")
         return False
     
-    # Step 5.2: Match durations
+    # Step 5.2: Match durations - ensure both are same length
     logger.debug("Step 5.2: Matching audio durations")
     
     japanese_duration = len(japanese_audio)
     english_duration = len(english_audio)
     
-    # Pad the shorter one with silence
+    # Pad the shorter one with silence so both are same length
     if japanese_duration > english_duration:
-        # Pad English audio with silence
+        # Pad English audio with silence to match Japanese length
         padding = AudioSegment.silent(duration=japanese_duration - english_duration)
         english_audio = english_audio + padding
         logger.debug(f"  Padded English audio to match Japanese ({japanese_duration/1000:.2f}s)")
     elif english_duration > japanese_duration:
-        # Pad Japanese audio with silence
+        # Pad Japanese audio with silence to match English length
         padding = AudioSegment.silent(duration=english_duration - japanese_duration)
         japanese_audio = japanese_audio + padding
         logger.debug(f"  Padded Japanese audio to match English ({english_duration/1000:.2f}s)")
     
     # Step 5.3: Apply volume adjustments
+    # Convert percentage to dB: 0.5 = -6dB (50%), 1.0 = 0dB (100%)
     logger.debug("Step 5.3: Applying volume adjustments")
     
-    # Convert volume to dB adjustment
-    # 0.5 = -6dB, 1.0 = 0dB
     japanese_db = 20 * (japanese_volume - 1)  # Converts 0.5 to -6dB
-    english_db = 20 * (english_volume - 1)   # Converts 1.0 to 0dB
+    english_db = 20 * (english_volume - 1)    # Converts 1.0 to 0dB
     
     japanese_audio = japanese_audio + japanese_db
     english_audio = english_audio + english_db
@@ -387,14 +392,15 @@ def mix_audio(japanese_audio_path: str, english_dub_path: str, output_path: str,
     logger.debug(f"  Japanese: {japanese_volume*100}% ({japanese_db:.1f}dB)")
     logger.debug(f"  English: {english_volume*100}% ({english_db:.1f}dB)")
     
-    # Step 5.4: Mix the audio
-    logger.debug("Step 5.4: Mixing audio tracks")
+    # Step 5.4: Mix the audio using overlay
+    # overlay() places english_audio ON TOP OF japanese_audio (blended, not replaced)
+    # This means you hear English dialogue with Japanese background underneath
+    logger.debug("Step 5.4: Mixing audio tracks (Japanese underneath, English on top)")
     
-    # Overlay English dub on top of Japanese background
-    # Using overlay which mixes instead of replacing
     mixed_audio = japanese_audio.overlay(english_audio)
     
     logger.debug(f"  Mixed audio duration: {len(mixed_audio)/1000:.2f}s")
+    logger.info(f"  Mixed: Japanese at {japanese_volume*100}% + English at {english_volume*100}%")
     
     # Step 5.5: Export mixed audio
     logger.debug("Step 5.5: Exporting mixed audio")
@@ -408,16 +414,126 @@ def mix_audio(japanese_audio_path: str, english_dub_path: str, output_path: str,
         return False
 
 
+def embed_audio_in_video(video_path: str, audio_path: str, output_path: str, 
+                         track_title: str = "English Dub") -> bool:
+    """
+    Embed mixed audio as a new audio track in the video file.
+    
+    What: Creates a new video file with the original video + new audio track
+    (Japanese 50% + English) instead of just outputting a separate audio file.
+    
+    Why: Users want to watch the dubbed video directly in their preferred
+    media player with the dubbed audio as the default track.
+    
+    How it works:
+    1. Copy original video to output path
+    2. Add the mixed audio as a NEW audio stream (not replacing original)
+    3. Set the new audio track as DEFAULT so it plays automatically
+    
+    The output video will have:
+    - Original video track
+    - Original Japanese audio track (kept for reference)
+    - New "English Dub" audio track (Japanese 50% + English) - DEFAULT
+    
+    Args:
+        video_path: Path to original video file.
+        audio_path: Path to the mixed audio file (Japanese + English).
+        output_path: Path for output video file.
+        track_title: Name for the new audio track.
+    
+    Returns:
+        True if successful, False otherwise.
+    """
+    logger = get_logger("AniDub-Step5")
+    logger.step("EMBED_AUDIO", f"Embedding audio in video: {Path(video_path).name}")
+    
+    # Get audio stream count from original video to handle properly
+    audio_streams = get_audio_streams(video_path)
+    original_audio_count = len(audio_streams)
+    logger.debug(f"Original video has {original_audio_count} audio stream(s)")
+    
+    # FFmpeg command to:
+    # 1. Copy video stream (-c:v copy)
+    # 2. Copy original audio stream(s) (-c:a copy)
+    # 3. Add new audio stream (re-encode to AAC for compatibility)
+    # 4. Set new stream as default (default=1)
+    # 5. Set track title
+    cmd = [
+        'ffmpeg',
+        '-y',  # Overwrite output
+        '-i', video_path,    # Input 0: original video
+        '-i', audio_path,    # Input 1: mixed audio
+        '-c:v', 'copy',      # Copy video stream (no re-encode)
+        '-map', '0:v',       # Map video from first input
+    ]
+    
+    # Handle original audio streams - copy all of them
+    if original_audio_count > 0:
+        # Copy original audio stream(s)
+        cmd.extend(['-c:a', 'copy'])
+        cmd.extend(['-map', '0:a'])  # Copy all audio streams from original
+        
+        # Remove default from all original audio streams
+        for i in range(original_audio_count):
+            cmd.extend(['-disposition:a:%d' % i, '0'])
+    else:
+        # No original audio, we'll use the new audio only
+        cmd.extend(['-c:a', 'aac'])
+    
+    # Add the new mixed audio as the last audio stream
+    cmd.extend(['-map', '1:a'])           # Map new audio
+    cmd.extend(['-c:a:1', 'aac'])         # Re-encode new audio to AAC for mkv/mp4 compatibility
+    cmd.extend(['-disposition:a:1', 'default'])  # Make new audio the default
+    cmd.extend(['-metadata:s:a:1', 'title=%s' % track_title])  # Set track title
+    
+    cmd.append(output_path)
+    
+    logger.debug(f"Running: {' '.join(cmd)}")
+    
+    try:
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=600  # 10 minutes for video copying
+        )
+        
+        if result.returncode != 0:
+            logger.error(f"ffmpeg failed: {result.stderr}")
+            return False
+        
+        if Path(output_path).exists():
+            logger.info(f"Video with embedded audio created: {output_path}")
+            return True
+        else:
+            logger.error("Output video was not created")
+            return False
+            
+    except subprocess.TimeoutExpired:
+        logger.error("Video embedding timed out")
+        return False
+    except Exception as e:
+        logger.error(f"Error embedding audio: {e}")
+        return False
+
+
 def process_video_dubbing(video_path: str, subtitle_path: str, output_dir: str = None) -> Optional[str]:
     """
     Complete the dubbing process for a single video.
     
-    Main function that coordinates the full dubbing pipeline:
+    What: Creates a dubbed version of the video with English audio embedded
+    as a new default audio track.
+    
+    Pipeline:
     1. Extract Japanese audio from video
-    2. Reduce Japanese audio vocals by 50%
-    3. Generate English dub from subtitles (Step 4)
-    4. Mix Japanese + English dub
-    5. Return path to final mixed audio
+    2. Reduce Japanese audio volume by 50% (preserves music/SFX)
+    3. Generate English dub from subtitles (TTS)
+    4. Mix Japanese (50%) + English dub
+    5. Embed mixed audio as NEW audio track in video (makes it default)
+    
+    Output: A new video file with both audio tracks:
+    - Original Japanese audio (kept for reference)
+    - English Dub (Japanese 50% + English) - DEFAULT track
     
     Args:
         video_path: Path to the video file.
@@ -425,12 +541,13 @@ def process_video_dubbing(video_path: str, subtitle_path: str, output_dir: str =
         output_dir: Directory for output files.
     
     Returns:
-        Path to the final dubbed audio file, or None if failed.
+        Path to the final dubbed video file, or None if failed.
     """
     logger = get_logger("AniDub-Step5")
     logger.step("PROCESS_VIDEO_DUBBING", f"Processing: {Path(video_path).name}")
     
     video_name = Path(video_path).stem
+    video_ext = Path(video_path).suffix
     
     # Determine output directory
     if output_dir is None:
@@ -441,7 +558,7 @@ def process_video_dubbing(video_path: str, subtitle_path: str, output_dir: str =
     output_path_obj = Path(output_dir)
     output_path_obj.mkdir(parents=True, exist_ok=True)
     
-    # Step 5.1: Get audio streams
+    # Step 5.1: Get audio streams from original video
     logger.debug("Step 5.1: Finding Japanese audio stream")
     audio_streams = get_audio_streams(video_path)
     
@@ -455,7 +572,7 @@ def process_video_dubbing(video_path: str, subtitle_path: str, output_dir: str =
         logger.warning("No Japanese audio identified, using first stream")
         japanese_stream = audio_streams[0]
     
-    # Step 5.2: Extract Japanese audio
+    # Step 5.2: Extract original Japanese audio
     logger.debug("Step 5.2: Extracting Japanese audio")
     japanese_audio_path = output_path_obj / f"{video_name}_japanese_audio.mp3"
     
@@ -463,11 +580,11 @@ def process_video_dubbing(video_path: str, subtitle_path: str, output_dir: str =
         logger.error("Failed to extract Japanese audio")
         return None
     
-    # Step 5.3: Reduce vocals by 50%
-    logger.debug("Step 5.3: Reducing Japanese vocals by 50%")
+    # Step 5.3: Reduce Japanese audio by 50% (keeps music/SFX audible)
+    logger.debug("Step 5.3: Reducing Japanese volume to 50%")
     reduced_japanese_path = reduce_vocals_50(str(japanese_audio_path))
     
-    # Step 5.4: Generate English dub from subtitles
+    # Step 5.4: Generate English dub from subtitles using TTS
     logger.debug("Step 5.4: Generating English dub from subtitles")
     
     # Import step 4 function dynamically to avoid circular imports
@@ -479,23 +596,38 @@ def process_video_dubbing(video_path: str, subtitle_path: str, output_dir: str =
         logger.error("Failed to generate English dub")
         return None
     
-    # Step 5.5: Mix audio
-    logger.debug("Step 5.5: Mixing Japanese + English audio")
-    final_output_path = output_path_obj / f"{video_name}_dubbed_final.mp3"
+    # Step 5.5: Mix Japanese (50%) + English together
+    logger.debug("Step 5.5: Mixing Japanese (50%) + English audio")
+    mixed_audio_path = output_path_obj / f"{video_name}_mixed_audio.mp3"
     
     success = mix_audio(
         reduced_japanese_path,
         str(english_dub_path),
-        str(final_output_path),
+        str(mixed_audio_path),
         japanese_volume=0.5,  # 50% Japanese volume
         english_volume=1.0   # 100% English volume
     )
     
-    if success:
-        logger.info(f"Dubbing complete: {final_output_path}")
-        return str(final_output_path)
-    else:
+    if not success:
         logger.error("Audio mixing failed")
+        return None
+    
+    # Step 5.6: Embed mixed audio as new track in video
+    logger.debug("Step 5.6: Embedding audio in video (creating new file)")
+    
+    # Output video with embedded audio - same name but in output folder
+    final_video_path = output_path_obj / f"{video_name}_dubbed{video_ext}"
+    
+    if embed_audio_in_video(
+        video_path,           # Original video
+        str(mixed_audio_path), # Mixed audio (Japanese 50% + English)
+        str(final_video_path), # Output video file
+        track_title="English Dub"  # Track name shown in player
+    ):
+        logger.info(f"Dubbing complete: {final_video_path}")
+        return str(final_video_path)
+    else:
+        logger.error("Failed to embed audio in video")
         return None
 
 

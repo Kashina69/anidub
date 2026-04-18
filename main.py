@@ -370,26 +370,34 @@ class AniDubPipeline:
     
     def run_step5_mix_audio(self) -> Dict[str, Optional[str]]:
         """
-        Step 5: Mix Japanese audio with English dub.
+        Step 5: Mix Japanese audio with English dub and embed in video.
         
         What it does:
         - Extracts original Japanese audio from video (using FFmpeg)
         - Reduces Japanese audio volume by 50% (preserves music/SFX)
-        - Mixes English dub over reduced Japanese audio
-        - Outputs final dubbed MP3 file
+        - Generates English dub from subtitles (TTS)
+        - Mixes Japanese (50%) + English together
+        - Embeds mixed audio as NEW audio track in video file
+        - Sets the new "English Dub" track as DEFAULT (plays automatically)
         
         How it works:
         1. Use FFmpeg to extract Japanese audio track from video
         2. Use pydub to reduce volume by 6dB (≈50%)
-        3. Load English dub audio from step 4
-        4. Overlay English on Japanese using pydub's overlay()
-        5. Export final mixed audio as MP3
+        3. Generate English TTS audio from subtitles (step 4)
+        4. Mix both audio tracks using pydub.overlay()
+        5. Use FFmpeg to create new video with both audio tracks
+        6. Set new English Dub track as default
         
         Why 50% reduction: Keeps Japanese background (music, SFX, ambiance)
         audible but makes English dub clearly understandable.
         
+        Output: New video file with:
+        - Original video track
+        - Original Japanese audio (kept for reference)
+        - English Dub track (Japanese 50% + English) - DEFAULT
+        
         Returns:
-            Dictionary mapping video path to final dubbed audio path.
+            Dictionary mapping video path to final dubbed video path.
         """
         self.logger.step("STEP_5", "Mixing Japanese audio with English dub...")
         
