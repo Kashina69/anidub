@@ -1,0 +1,21 @@
+# AniDub - Anime Dubbing Pipeline
+# Requirements file
+#
+# IMPORTANT: Requires Python 3.8-3.12 (NOT Python 3.13+)
+# This is because pydub depends on audioop which was removed in Python 3.13
+
+# Core audio processing
+pydub>=0.25.1
+
+# Text-to-Speech (Edge TTS - requires internet)
+edge-tts>=6.1.0
+
+# Optional: For better audio processing
+# numpy>=1.21.0
+# scipy>=1.7.0
+
+# Optional: Advanced vocal separation (requires ffmpeg)
+# spleeter>=4.0.0
+
+# Optional: Local TTS (for offline use)
+# coqui-tts>=0.22.0
