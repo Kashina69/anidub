@@ -100,20 +100,25 @@ def parse_srt_file(srt_path: str) -> List[SubtitleEntry]:
     """
     Parse an SRT subtitle file.
     
-    Reads and parses an SRT file, extracting subtitle entries with
-    their timing information.
+    What: Reads an SRT file and extracts all subtitle entries with
+    their timing information (start time, end time, text).
+    
+    Why: We need to convert subtitle text to speech, and we need
+    to know when each subtitle should appear to time the audio correctly.
+    
+    How it works:
+    1. Read the SRT file as text
+    2. Split by double newlines to get each subtitle block
+    3. For each block: extract index, timing, and text
+    4. Convert timing from SRT format (HH:MM:SS,mmm) to seconds
+    5. Remove HTML tags from text (common in subtitles)
+    6. Return list of SubtitleEntry objects
     
     Args:
         srt_path: Path to the SRT subtitle file.
     
     Returns:
-        List of SubtitleEntry objects.
-    
-    Flow:
-        1. Read the SRT file
-        2. Parse each subtitle block
-        3. Convert timing to seconds
-        4. Return list of entries
+        List of SubtitleEntry objects with timing and text.
     """
     logger = get_logger("AniDub-Step4")
     logger.debug(f"Parsing SRT file: {srt_path}")
@@ -446,8 +451,26 @@ def generate_dub_with_silence(subtitle_path: str, output_path: str, total_durati
     """
     Generate dub audio with proper silence gaps matching original timing.
     
-    This version ensures the output audio has the same duration as the
-    original subtitle file, with silence in gaps where there was no dialogue.
+    What: Converts subtitles to speech audio while preserving gaps between
+    dialogue where there was no speech in the original.
+    
+    Why: Simply concatenating TTS audio would lose the timing structure.
+    We need silence in the gaps where there's no dialogue so the output
+    matches the original video length and timing.
+    
+    How it works:
+    1. Parse SRT to get subtitle entries with timing
+    2. Create a silent audio track matching total video duration
+    3. Generate TTS audio for each subtitle (in parallel batches)
+    4. Place speech at correct positions in the silent track
+    5. Handle cases where speech is longer than subtitle duration (trim)
+    6. Save checkpoint after each batch for resume support
+    7. Export final combined audio
+    
+    Key features:
+    - Parallel TTS: Processes 10 subtitles at a time for speed
+    - Checkpoint: Saves progress every batch for resume capability
+    - Timing: Preserves gaps between dialogue as silence
     
     Args:
         subtitle_path: Path to SRT file.

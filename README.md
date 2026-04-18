@@ -200,12 +200,47 @@ output_folder/                   # Created by pipeline
 - Use `--quiet` flag for minimal logging
 - Consider using a local TTS engine (like Coqui TTS or Piper) for offline processing
 
-## Notes
+## Technical Architecture
 
-- The vocal reduction is a simple volume reduction (50%). True vocal separation would require additional libraries like Spleeter or Demucs.
-- Edge TTS provides free, high-quality neural voices (requires internet)
-- Processing time depends on video length: ~10-20 minutes per 24-minute episode with Edge TTS
-- Parallel TTS processing (batches of 10) speeds up generation by ~3-5x
+### Why Edge TTS?
+- **Free**: No API costs or keys required
+- **High quality**: Neural voices are much better than older TTS
+- **No setup**: Works out of the box with pip install
+- **Internet required**: Streams audio from Microsoft's servers
+
+### Why 50% Volume Reduction?
+- Simple volume reduction preserves all frequencies (music, SFX, ambiance)
+- True vocal separation requires AI models (Spleeter, Demucs) which need GPU
+- 50% reduction makes English clearly audible while keeping Japanese background
+
+### Checkpoint System
+The pipeline saves progress at multiple levels:
+- **Pipeline checkpoint** (.checkpoint.json): Saves step completion status
+- **TTS checkpoint** (.tts_checkpoint.json): Saves processed subtitle segments
+
+This allows resuming from:
+1. Any failed pipeline step
+2. Any individual TTS segment within step 4
+
+### Parallel Processing
+- Step 4 generates TTS in batches of 10 for speed
+- Each batch is processed concurrently using asyncio
+- Checkpoint saves after each batch
+
+## Configuration
+
+### Environment Variables
+None required - all configuration via command-line arguments.
+
+### Voice Selection
+Default voice is `en-US-AriaNeural`. To use different voice:
+```python
+# In step4_generate_dub.py, change the voice parameter:
+voice = "en-US-GuyNeural"  # Male voice
+voice = "en-IE-EmilyNeural"  # Irish female voice
+```
+
+See available voices: https://docs.microsoft.com/en-us/azure/cognitive-services/speech-service/language-support?tabs=tts
 
 ## License
 

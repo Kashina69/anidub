@@ -24,24 +24,30 @@ def scan_videos(directory_path: str) -> List[Dict[str, str]]:
     """
     Scan a directory for video files.
     
-    This function looks for all video files in the specified directory
-    and returns a list of dictionaries containing video information.
+    What: Finds all video files in the specified directory and returns
+    their metadata (path, name, extension, size).
+    
+    Why: This is the first step - we need to know what video files
+    exist before we can process them.
+    
+    How it works:
+    1. Validate the directory path exists
+    2. Iterate through all files in the directory
+    3. Check if file extension matches supported video formats
+    4. Collect metadata for each matching file
+    5. Return list of video information dictionaries
     
     Args:
         directory_path: Path to the directory containing video files.
     
     Returns:
-        List of dictionaries with keys: 'path', 'name', 'extension', 'size'
-    
-    Flow:
-        1. Validate the directory path exists
-        2. Scan for files with supported video extensions
-        3. Return list of video file information
+        List of dictionaries with keys: 'path', 'name', 'extension', 'size', 'size_mb'
     """
     logger = get_logger("AniDub-Step1")
     logger.step("SCAN_VIDEOS", f"Starting scan of directory: {directory_path}")
     
     # Step 1.1: Validate directory exists
+    # Why: Fail fast if the directory doesn't exist to provide clear error
     logger.debug(f"Validating directory path: {directory_path}")
     dir_path = Path(directory_path)
     
@@ -56,17 +62,19 @@ def scan_videos(directory_path: str) -> List[Dict[str, str]]:
     logger.info(f"Directory validated successfully")
     
     # Step 1.2: Scan for video files
+    # How: Use Path.iterdir() to get all entries, filter by extension
     logger.debug(f"Scanning for video files with extensions: {SUPPORTED_VIDEO_EXTENSIONS}")
     videos = []
     
     try:
         for file_path in dir_path.iterdir():
             # Skip directories, only process files
+            # Why: We only want video files, not subdirectories
             if file_path.is_file():
                 file_ext = file_path.suffix.lower()
                 
                 if file_ext in SUPPORTED_VIDEO_EXTENSIONS:
-                    # Get file info
+                    # Get file info - includes size for display
                     file_size = file_path.stat().st_size
                     
                     video_info = {

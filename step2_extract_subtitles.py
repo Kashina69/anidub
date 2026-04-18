@@ -27,19 +27,23 @@ def get_subtitle_streams(video_path: str) -> List[Dict[str, any]]:
     """
     Get all subtitle streams from a video file.
     
-    This function uses ffprobe to list all subtitle streams in the video
-    and returns information about each stream.
+    What: Uses ffprobe to query video file for all subtitle streams
+    and returns metadata about each (index, language, codec, title).
+    
+    Why: Before extracting subtitles, we need to know what subtitle
+    streams exist in the video and their properties.
+    
+    How it works:
+    1. Run ffprobe with JSON output to get stream info
+    2. Parse the JSON response
+    3. Filter for subtitle streams only (codec_type = subtitle)
+    4. Extract language, title, and disposition for each stream
     
     Args:
         video_path: Path to the video file.
     
     Returns:
         List of dictionaries with subtitle stream info (index, language, codec, title)
-    
-    Flow:
-        1. Run ffprobe to get subtitle stream information
-        2. Parse the output to extract subtitle stream details
-        3. Filter and return subtitle streams
     """
     logger = get_logger("AniDub-Step2")
     logger.step("GET_SUBTITLE_STREAMS", f"Analyzing video: {video_path}")
@@ -105,8 +109,16 @@ def find_english_subtitles(subtitle_streams: List[Dict[str, any]]) -> Optional[D
     """
     Find English subtitle streams from the list.
     
-    Searches for English subtitles by language code (eng, english)
-    or by title containing 'english'.
+    What: Searches through all subtitle streams to find English ones.
+    
+    Why: We need the English subtitle track to convert to speech.
+    Not all videos have English subtitles, so we need to search.
+    
+    How it works:
+    1. Look for language tag 'eng' or 'english'
+    2. Also check title field for 'english' keyword
+    3. Prefer "default" or "forced" streams if available
+    4. Return first match or None if no English subtitles found
     
     Args:
         subtitle_streams: List of subtitle stream dictionaries.

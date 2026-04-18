@@ -47,6 +47,17 @@ def find_extracted_subtitles(base_dir: str) -> List[Path]:
     """
     Find all subtitle files in the directory (including subdirectories).
     
+    What: Searches recursively for all subtitle files.
+    
+    Why: After step 2 extraction, subtitles might be scattered across
+    multiple folders (one per video). We need to find all of them
+    to consolidate into one location.
+    
+    How it works:
+    1. Use glob patterns to find .srt, .ass, .ssa, .vtt, .sub files
+    2. Search recursively with **/* pattern
+    3. Remove duplicates and return sorted list
+    
     Searches for subtitle files in:
     - The base directory
     - Any subdirectories named with _subtitles suffix

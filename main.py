@@ -63,8 +63,12 @@ class AniDubPipeline:
             quiet: If True, minimize logging for performance.
             resume: If True, resume from checkpoint.
             status_interval: Seconds between status updates.
+        
+        Why separate output_dir: Allows user to keep original files intact
+        and have dubbed versions in a separate location.
         """
         self.input_dir = Path(input_dir)
+        # Output dir uses parent to avoid cluttering input directory with temp files
         self.output_dir = Path(output_dir) if output_dir else self.input_dir.parent / f"{self.input_dir.name}_dubbed"
         self.log_dir = Path(log_dir) if log_dir else self.input_dir / "logs"
         self.quiet = quiet
@@ -75,17 +79,31 @@ class AniDubPipeline:
         log_level = logging.WARNING if quiet else logging.DEBUG
         self.logger = get_logger("AniDub", str(self.log_dir), level=log_level)
         
-        # State tracking
+        # State tracking - these persist across steps within a pipeline run
+        # videos: list of all discovered video files with metadata
+        # subtitles: dict mapping video_path -> subtitle_file_path
+        # dub_files: dict mapping subtitle_path -> dub_audio_path
         self.videos: List[Dict] = []
         self.subtitles: Dict[str, str] = {}
         self.dub_files: Dict[str, str] = {}
         
-        # Checkpoint file
+        # Checkpoint file - stores progress to enable resume after interruption
+        # Format: {step_name: {timestamp, data: {key: value}}}
         self.checkpoint_file = self.output_dir / ".checkpoint.json"
         self.checkpoint = self.load_checkpoint() if resume else {}
         
     def load_checkpoint(self) -> Dict:
-        """Load checkpoint data from file."""
+        """
+        Load checkpoint data from file.
+        
+        How it works:
+        1. Checks if checkpoint file exists
+        2. Reads JSON data containing previous step completion status
+        3. Returns dict with step names as keys
+        
+        Why: Enables resuming pipeline after interruption without
+        redoing completed steps.
+        """
         if self.checkpoint_file.exists():
             try:
                 with open(self.checkpoint_file, 'r') as f:
@@ -95,7 +113,16 @@ class AniDubPipeline:
         return {}
     
     def save_checkpoint(self, step: str, data: Dict = None):
-        """Save checkpoint with current progress."""
+        """
+        Save checkpoint with current progress.
+        
+        What it saves:
+        - Which step was just completed
+        - Timestamp for ordering
+        - Additional data (video count, subtitle count, etc.)
+        
+        Why: If pipeline is interrupted, we can skip this step on resume.
+        """
         self.checkpoint[step] = {
             'timestamp': time.time(),
             'data': data or {}
@@ -129,6 +156,14 @@ class AniDubPipeline:
     def validate_environment(self) -> bool:
         """
         Check if all required tools are available.
+        
+        What it checks:
+        1. FFmpeg - for extracting audio/subtitles from video files
+        2. pydub - for audio manipulation
+        3. edge-tts - for text-to-speech generation
+        
+        Why: These are external dependencies that must be present
+        for the pipeline to function. Checks early to fail fast.
         
         Returns:
             True if all tools are available.
@@ -193,6 +228,16 @@ class AniDubPipeline:
         """
         Step 1: Scan directory for video files.
         
+        What it does:
+        - Uses step1 module to find all video files in input directory
+        - Prefers MKV files (better subtitle support)
+        - Returns list with video metadata (path, name, size)
+        
+        How it works:
+        1. Scan directory for files with video extensions
+        2. Filter to prefer .mkv files (most common for anime)
+        3. Return list of video dictionaries
+        
         Returns:
             List of video file dictionaries.
         """
@@ -218,6 +263,17 @@ class AniDubPipeline:
         """
         Step 2: Extract English subtitles from videos.
         
+        What it does:
+        - Uses FFprobe to find subtitle streams in each video
+        - Identifies English subtitles by language tag (eng)
+        - Extracts subtitles to SRT format using FFmpeg
+        
+        How it works:
+        1. For each video, use ffprobe to list all subtitle streams
+        2. Find stream with language="eng" (English)
+        3. Extract using ffmpeg, convert to SRT format
+        4. Return dict mapping video_path -> subtitle_path
+        
         Returns:
             Dictionary mapping video path to subtitle path.
         """
@@ -242,6 +298,14 @@ class AniDubPipeline:
         """
         Step 3: Organize subtitles into a single folder.
         
+        What it does:
+        - Creates a 'subtitles' folder in the input directory
+        - Finds all extracted subtitle files (from step 2)
+        - Copies them to the organized folder with clean names
+        
+        Why: Having all subtitles in one place makes step 4
+        (TTS generation) easier - no need to search multiple dirs.
+        
         Returns:
             List of organized subtitle file paths.
         """
@@ -256,6 +320,21 @@ class AniDubPipeline:
     def run_step4_generate_dub(self) -> Dict[str, bool]:
         """
         Step 4: Generate English dub audio from subtitles.
+        
+        What it does:
+        - Uses Edge TTS (Microsoft's neural text-to-speech)
+        - Converts each subtitle entry to speech audio
+        - Times the speech to match subtitle duration
+        - Adds silence in gaps between dialogue
+        
+        How it works:
+        1. Parse SRT files to get subtitle entries with timing
+        2. For each entry, generate TTS audio segment
+        3. Adjust audio speed to fit subtitle duration
+        4. Combine all segments with proper timing
+        5. Save as MP3 file
+        
+        Why Edge TTS: Free, high-quality neural voices, no API key needed.
         
         Returns:
             Dictionary mapping subtitle path to success status.
@@ -292,6 +371,22 @@ class AniDubPipeline:
     def run_step5_mix_audio(self) -> Dict[str, Optional[str]]:
         """
         Step 5: Mix Japanese audio with English dub.
+        
+        What it does:
+        - Extracts original Japanese audio from video (using FFmpeg)
+        - Reduces Japanese audio volume by 50% (preserves music/SFX)
+        - Mixes English dub over reduced Japanese audio
+        - Outputs final dubbed MP3 file
+        
+        How it works:
+        1. Use FFmpeg to extract Japanese audio track from video
+        2. Use pydub to reduce volume by 6dB (≈50%)
+        3. Load English dub audio from step 4
+        4. Overlay English on Japanese using pydub's overlay()
+        5. Export final mixed audio as MP3
+        
+        Why 50% reduction: Keeps Japanese background (music, SFX, ambiance)
+        audible but makes English dub clearly understandable.
         
         Returns:
             Dictionary mapping video path to final dubbed audio path.
@@ -361,8 +456,42 @@ class AniDubPipeline:
         """
         Run the complete dubbing pipeline.
         
+        Pipeline flow (what happens and why):
+        
+        1. Validate Environment (validate_environment)
+           Why: Fail fast if FFmpeg or required libraries are missing
+           Checks: FFmpeg, pydub, edge-tts are installed
+        
+        2. Step 1: Scan Videos (run_step1_scan_videos)
+           What: Find all video files in input directory
+           Why: Need to know what files to process
+        
+        3. Step 2: Extract Subtitles (run_step2_extract_subtitles)
+           What: Extract English subtitle track from each video
+           Why: Need the English text to convert to speech
+        
+        4. Step 3: Organize Subtitles (run_step3_organize_subtitles)
+           What: Copy all subtitles to a single 'subtitles' folder
+           Why: Simplifies step 4 - one place to look for SRT files
+        
+        5. Step 4: Generate Dub (run_step4_generate_dub) [optional with --skip-tts]
+           What: Convert subtitles to English speech using TTS
+           Why: Create the English voice-over audio
+           Note: Most time-consuming step (~10-20 min per episode)
+        
+        6. Step 5: Mix Audio (run_step5_mix_audio)
+           What: Combine Japanese audio (50% vol) + English dub
+           Why: Create final output with both language tracks
+           Output: MP3 file with English dialogue over Japanese background
+        
+        Checkpoint system:
+        - After each step, progress is saved to .checkpoint.json
+        - On resume (--resume flag), completed steps are skipped
+        - Enables resuming after interruption without restarting
+        
         Args:
             skip_tts: If True, skip TTS generation (use existing dub files).
+                      Why: Allows reusing TTS output from previous run.
         
         Returns:
             Dictionary mapping video path to final dubbed audio path.

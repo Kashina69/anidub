@@ -102,7 +102,16 @@ def find_japanese_audio(audio_streams: List[Dict[str, any]]) -> Optional[Dict[st
     """
     Find Japanese audio stream from the list.
     
-    Searches by language code (jpn, japanese) or codec name.
+    What: Searches through all audio streams to find the Japanese one.
+    
+    Why: We need the original Japanese audio to keep as background.
+    Without this, we'd lose the music, SFX, and ambiance.
+    
+    How it works:
+    1. Look for language tag 'jpn' or 'japanese'
+    2. If found, return the first Japanese stream
+    3. Fallback: if only one audio stream exists, use it as Japanese
+    4. If multiple streams and no Japanese found, return None
     
     Args:
         audio_streams: List of audio stream dictionaries.
@@ -293,9 +302,24 @@ def mix_audio(japanese_audio_path: str, english_dub_path: str, output_path: str,
     """
     Mix Japanese background audio with English dub audio.
     
-    This is the core mixing function that combines:
-    - Japanese audio (lowered to 50% volume)
-    - English dub audio (at full volume)
+    What: Combines the reduced Japanese audio with English dub into
+    a single output file.
+    
+    Why: The final output needs both language tracks - English for
+    dialogue (at full volume) and Japanese for background ambiance
+    (at reduced volume).
+    
+    How it works:
+    1. Load both audio files using pydub
+    2. Match durations - pad shorter one with silence
+    3. Apply volume adjustments (convert % to dB)
+    4. Use overlay() to mix tracks (not replace)
+    5. Export final mixed audio as MP3
+    
+    Why pydub.overlay() instead of simple addition:
+    - overlay() blends both tracks together
+    - English dialogue remains clear on top
+    - Japanese background is audible underneath
     
     Args:
         japanese_audio_path: Path to Japanese audio file.
@@ -306,13 +330,6 @@ def mix_audio(japanese_audio_path: str, english_dub_path: str, output_path: str,
     
     Returns:
         True if successful, False otherwise.
-    
-    Flow:
-        1. Load both audio files
-        2. Normalize lengths (match to longer one)
-        3. Apply volume adjustments
-        4. Mix the audio tracks
-        5. Export final mixed audio
     """
     logger = get_logger("AniDub-Step5")
     logger.step("MIX_AUDIO", f"Mixing: {Path(japanese_audio_path).name} + {Path(english_dub_path).name}")
