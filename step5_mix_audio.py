@@ -303,7 +303,7 @@ def apply_vocal_separation(audio_path: str, output_path: str = None) -> str:
 
 
 def mix_audio(japanese_audio_path: str, english_dub_path: str, output_path: str, 
-              japanese_volume: float = 0.5, english_volume: float = 1.0) -> bool:
+              japanese_volume: float = 1.0, english_volume: float = 0.6) -> bool:
     """
     Mix Japanese background audio with English dub audio.
     
@@ -415,31 +415,37 @@ def mix_audio(japanese_audio_path: str, english_dub_path: str, output_path: str,
 
 
 def embed_audio_in_video(video_path: str, audio_path: str, output_path: str, 
-                         track_title: str = "English Dub") -> bool:
+                         track_title: str = "English Dub", subtitle_path: str = None) -> bool:
     """
-    Embed mixed audio as a new audio track in the video file.
+    Embed mixed audio and subtitles as new tracks in the video file.
     
     What: Creates a new video file with the original video + new audio track
-    (Japanese 50% + English) instead of just outputting a separate audio file.
+    (Japanese 50% + English) + subtitle track instead of just outputting a 
+    separate audio file.
     
     Why: Users want to watch the dubbed video directly in their preferred
-    media player with the dubbed audio as the default track.
+    media player with the dubbed audio as the default track, and also have
+    the subtitles available.
     
     How it works:
     1. Copy original video to output path
-    2. Add the mixed audio as a NEW audio stream (not replacing original)
-    3. Set the new audio track as DEFAULT so it plays automatically
+    2. Copy original audio stream(s)
+    3. Add the mixed audio as a NEW audio stream (not replacing original)
+    4. Set the new audio track as DEFAULT so it plays automatically
+    5. Add subtitle track if provided
     
     The output video will have:
     - Original video track
     - Original Japanese audio track (kept for reference)
     - New "English Dub" audio track (Japanese 50% + English) - DEFAULT
+    - English subtitle track (if provided)
     
     Args:
         video_path: Path to original video file.
         audio_path: Path to the mixed audio file (Japanese + English).
         output_path: Path for output video file.
         track_title: Name for the new audio track.
+        subtitle_path: Path to the subtitle file to embed (optional).
     
     Returns:
         True if successful, False otherwise.
@@ -452,20 +458,35 @@ def embed_audio_in_video(video_path: str, audio_path: str, output_path: str,
     original_audio_count = len(audio_streams)
     logger.debug(f"Original video has {original_audio_count} audio stream(s)")
     
+    # Determine number of inputs
+    input_count = 2  # video + audio
+    subtitle_index = None
+    
+    if subtitle_path and Path(subtitle_path).exists():
+        subtitle_index = input_count
+        input_count += 1
+        logger.debug(f"Will embed subtitle from: {subtitle_path}")
+    
     # FFmpeg command to:
     # 1. Copy video stream (-c:v copy)
     # 2. Copy original audio stream(s) (-c:a copy)
     # 3. Add new audio stream (re-encode to AAC for compatibility)
     # 4. Set new stream as default (default=1)
     # 5. Set track title
+    # 6. Add subtitle track if provided
     cmd = [
         'ffmpeg',
         '-y',  # Overwrite output
         '-i', video_path,    # Input 0: original video
         '-i', audio_path,    # Input 1: mixed audio
-        '-c:v', 'copy',      # Copy video stream (no re-encode)
-        '-map', '0:v',       # Map video from first input
     ]
+    
+    # Add subtitle input if provided
+    if subtitle_index is not None:
+        cmd.extend(['-i', subtitle_path])  # Input 2: subtitles
+    
+    cmd.extend(['-c:v', 'copy'])  # Copy video stream (no re-encode)
+    cmd.extend(['-map', '0:v'])   # Map video from first input
     
     # Handle original audio streams - copy all of them
     if original_audio_count > 0:
@@ -485,6 +506,12 @@ def embed_audio_in_video(video_path: str, audio_path: str, output_path: str,
     cmd.extend(['-c:a:1', 'aac'])         # Re-encode new audio to AAC for mkv/mp4 compatibility
     cmd.extend(['-disposition:a:1', 'default'])  # Make new audio the default
     cmd.extend(['-metadata:s:a:1', 'title=%s' % track_title])  # Set track title
+    
+    # Add subtitle track if provided
+    if subtitle_index is not None:
+        cmd.extend(['-map', '%d:s' % subtitle_index])  # Map subtitle
+        cmd.extend(['-c:s', 'srt'])  # Use SRT format for subtitles
+        cmd.extend(['-metadata:s:s:0', 'language=eng'])  # Set language to English
     
     cmd.append(output_path)
     
@@ -604,8 +631,8 @@ def process_video_dubbing(video_path: str, subtitle_path: str, output_dir: str =
         reduced_japanese_path,
         str(english_dub_path),
         str(mixed_audio_path),
-        japanese_volume=0.5,  # 50% Japanese volume
-        english_volume=1.0   # 100% English volume
+        japanese_volume=1.0,  # 50% Japanese volume
+        english_volume=0.6   # 100% English volume
     )
     
     if not success:
@@ -622,7 +649,8 @@ def process_video_dubbing(video_path: str, subtitle_path: str, output_dir: str =
         video_path,           # Original video
         str(mixed_audio_path), # Mixed audio (Japanese 50% + English)
         str(final_video_path), # Output video file
-        track_title="English Dub"  # Track name shown in player
+        track_title="English Dub",  # Track name shown in player
+        subtitle_path=subtitle_path  # Pass subtitle for embedding
     ):
         logger.info(f"Dubbing complete: {final_video_path}")
         return str(final_video_path)
